@@ -1,0 +1,34 @@
+name: krikbuzz
+services:
+  mongo:
+    image: mongo:8.0
+    command: [mongod, --replSet, rs0, --bind_ip_all, --wiredTigerCacheSizeGB, '0.3']
+    ports: ['127.0.0.1:27028:27017']
+    volumes: [mongo-data:/data/db]
+    restart: unless-stopped
+    healthcheck:
+      test:
+        - CMD
+        - mongosh
+        - --quiet
+        - --eval
+        - "try { if (!db.hello().isWritablePrimary) { try { rs.status() } catch { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}) } } quit(db.hello().isWritablePrimary ? 0 : 1) } catch { quit(1) }"
+      interval: 10s
+      start_interval: 3s
+      start_period: 30s
+      timeout: 8s
+      retries: 10
+  redis:
+    image: redis:7.4.8-alpine
+    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
+    ports: ['127.0.0.1:6389:6379']
+    volumes: [redis-data:/data]
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+volumes:
+  mongo-data:
+  redis-data:

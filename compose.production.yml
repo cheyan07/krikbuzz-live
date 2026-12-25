@@ -1,0 +1,143 @@
+name: krikbuzz-production
+x-common: &common
+  restart: unless-stopped
+  logging:
+    driver: json-file
+    options: { max-size: '10m', max-file: '3' }
+x-node: &node
+  <<: *common
+  build: { context: ., dockerfile: infrastructure/docker/Node.Dockerfile, target: server }
+  environment: &env
+    BIND_HOST: 0.0.0.0
+    TRUST_PROXY: '1'
+    MONGO_URL: mongodb://mongo:27017/krikbuzz?replicaSet=rs0
+    REDIS_URL: redis://redis:6379
+    ORIGIN: ${ORIGIN:?public origin required}
+    PORT: '4100'
+    REDIS_NAMESPACE: production
+    AI_URL: http://ai:8100
+  depends_on:
+    mongo: { condition: service_healthy }
+    redis: { condition: service_healthy }
+x-api: &api
+  <<: *node
+  networks: [edge, storage, inference]
+  environment:
+    <<: *env
+    JWT_SECRET: ${JWT_SECRET:?generate a secret}
+    VAPID_PUBLIC: ${VAPID_PUBLIC:-}
+  healthcheck:
+    test:
+      [
+        'CMD',
+        'node',
+        '-e',
+        "fetch('http://localhost:4100/api/ready').then(r=>process.exit(r.ok?0:1))",
+      ]
+    interval: 20s
+    timeout: 5s
+    retries: 5
+services:
+  mongo:
+    <<: *common
+    networks: [storage]
+    image: mongo:8.0
+    command: [mongod, --replSet, rs0, --bind_ip_all, --wiredTigerCacheSizeGB, '1.5']
+    volumes: [mongo-data:/data/db]
+    healthcheck:
+      test:
+        [
+          CMD,
+          mongosh,
+          --quiet,
+          --eval,
+          "try { rs.status() } catch { rs.initiate({_id:'rs0',members:[{_id:0,host:'mongo:27017'}]}) } quit(db.hello().isWritablePrimary ? 0 : 1)",
+        ]
+      interval: 10s
+      timeout: 8s
+      retries: 12
+  redis:
+    <<: *common
+    networks: [storage]
+    image: redis:7.4.8-alpine
+    command: [redis-server, --appendonly, 'yes', --maxmemory-policy, noeviction]
+    volumes: [redis-data:/data]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 10s
+  api1: *api
+  api2: *api
+  simulator:
+    networks: [storage]
+    <<: *node
+    command: [node, dist/apps/simulator/main.js]
+  worker:
+    networks: [storage, inference, outbound]
+    environment:
+      <<: *env
+      VAPID_PUBLIC: ${VAPID_PUBLIC:-}
+      AI_CONCURRENCY: ${AI_CONCURRENCY:-4}
+      AI_BACKGROUND_CONCURRENCY: ${AI_BACKGROUND_CONCURRENCY:-}
+      AI_BATCH_SIZE: ${AI_BATCH_SIZE:-4}
+      AI_BATCH_TIMEOUT_MS: ${AI_BATCH_TIMEOUT_MS:-8500}
+      VAPID_CONTACT: ${VAPID_CONTACT:-}
+      VAPID_PRIVATE: ${VAPID_PRIVATE:-}
+    <<: *node
+    command: [node, dist/apps/worker/main.js]
+  ai:
+    networks: [inference, ai_outbound]
+    volumes: [ai-ledger:/data]
+    <<: *common
+    build: { context: ., dockerfile: infrastructure/docker/AI.Dockerfile }
+    environment:
+      # GEMINI_API_KEY is exposed exclusively to this private Python service.
+      GEMINI_API_KEY: ${GEMINI_API_KEY:-}
+      GEMINI_GENERATION_MODEL: ${GEMINI_GENERATION_MODEL:-gemma-4-26b-a4b-it}
+      GEMINI_DECISION_MODEL: ${GEMINI_DECISION_MODEL:-gemini-decision-2}
+      AI_CONCURRENCY: ${AI_CONCURRENCY:-4}
+      AI_INTERACTIVE_CONCURRENCY: ${AI_INTERACTIVE_CONCURRENCY:-}
+      AI_BACKGROUND_CONCURRENCY: ${AI_BACKGROUND_CONCURRENCY:-}
+      AI_ENABLED: ${AI_ENABLED:-0}
+      AI_MAX_REQUESTS: ${AI_MAX_REQUESTS:-0}
+      AI_MAX_TOKENS: ${AI_MAX_TOKENS:-0}
+      AI_MAX_OUTPUT: ${AI_MAX_OUTPUT:-512}
+      GEMMA_RPM_LIMIT: ${GEMMA_RPM_LIMIT:-24}
+      GEMMA_INPUT_TPM_LIMIT: ${GEMMA_INPUT_TPM_LIMIT:-12000}
+      GEMMA_RPD_LIMIT: ${GEMMA_RPD_LIMIT:-12000}
+      GEMMA_THINKING_LEVEL: ${GEMMA_THINKING_LEVEL:-MINIMAL}
+      DECISION_RPM_LIMIT: ${DECISION_RPM_LIMIT:-160}
+      DECISION_INPUT_TPM_LIMIT: ${DECISION_INPUT_TPM_LIMIT:-40000}
+      DECISION_RPD_LIMIT: ${DECISION_RPD_LIMIT:-8000}
+      DECISION_MODERATION_UNSAFE_THRESHOLD: ${DECISION_MODERATION_UNSAFE_THRESHOLD:-0.35}
+      DECISION_MODERATION_MIN_CONFIDENCE: ${DECISION_MODERATION_MIN_CONFIDENCE:-0.70}
+      DECISION_INTENT_MIN_CONFIDENCE: ${DECISION_INTENT_MIN_CONFIDENCE:-0.60}
+      DECISION_SCOPE_THRESHOLD: ${DECISION_SCOPE_THRESHOLD:-0.55}
+      DECISION_SCOPE_MIN_CONFIDENCE: ${DECISION_SCOPE_MIN_CONFIDENCE:-0.60}
+    healthcheck:
+      test:
+        [
+          CMD,
+          /app/.venv/bin/python,
+          -c,
+          "import urllib.request as r; r.urlopen('http://127.0.0.1:8100/health',timeout=3)",
+        ]
+      interval: 20s
+  edge:
+    networks: [edge]
+    <<: *common
+    build: { context: ., dockerfile: infrastructure/docker/Node.Dockerfile, target: edge }
+    ports: ['80:80', '443:443']
+    volumes: ['${TLS_DIR:-./.local/tls}:/certs:ro']
+    depends_on:
+      api1: { condition: service_healthy }
+      api2: { condition: service_healthy }
+networks:
+  storage: { internal: true }
+  inference: { internal: true }
+  edge: {}
+  outbound: {}
+  ai_outbound: {}
+volumes:
+  ai-ledger:
+  mongo-data:
+  redis-data:

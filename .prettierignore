@@ -1,0 +1,9 @@
+package-lock.json
+*.md
+dist
+**/dist
+.local
+.venv
+test-results
+playwright-report
+uv.lock

@@ -45,7 +45,9 @@ function App() {
       .filter((s) => s.highlights || path === '/scorecard')
       .map((s) => (
         <details key={s.cycleId + '-' + s.innings} open={!!s.highlights} className="card padded">
-          <summary>Match {s.cycleId} · Innings {s.innings} · AI highlights</summary>
+          <summary>
+            Match {s.cycleId} · Innings {s.innings} · AI highlights
+          </summary>
           {s.highlights?.map((line) => <p key={line}>{line}</p>) ??
             (s.exhausted ? 'Summary unavailable' : 'Summary pending')}
         </details>

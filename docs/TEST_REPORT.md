@@ -1,10 +1,10 @@
 # Verification Report
 
-Windows x64, Node 22.16, Docker Desktop Linux engine, MongoDB 8.0 replica set, Redis 7.4.8, Python 3.13 (`uv`), and headless Edge. Local-only repository (`main`, uncommitted). Defaults remain `AI_ENABLED=0`, `AI_MAX_REQUESTS=0`, `AI_MAX_TOKENS=0`.
+Windows x64, Node 22.16, Docker Desktop Linux engine, MongoDB 8.0 replica set, Redis 7.4.8, Python 3.13 (`uv`), and headless Edge. These measurements describe historical local revisions and are not new tests of the current Azure deployment or Flash-Lite model. Defaults remain `AI_ENABLED=0`, `AI_MAX_REQUESTS=0`, `AI_MAX_TOKENS=0`.
 
 ## Summary of Key Measured Results
 
-- **Mocked regression suite (latest post-fix)**: `ruff` clean, **87/87** Pytest (1 Starlette warning), Prettier/ESLint/`tsc` clean, **41/41** Node unit/contract tests (6 files), `npm run build` clean, **16/16** MongoDB/Redis integration tests (7 files), `tests/e2e/ai-interop.mjs` pass, `api1` and `ai` Docker images rebuilt.
+- **Mocked regression suite (historical post-fix, 22–23 Dec 2026)**: `ruff` clean, **87/87** Pytest (1 Starlette warning), Prettier/ESLint/`tsc` clean, **41/41** Node unit/contract tests (6 files), `npm run build` clean, **16/16** MongoDB/Redis integration tests (7 files), `tests/e2e/ai-interop.mjs` pass, `api1` and `ai` Docker images rebuilt.
 - **Live `gemini-decision-2` (3-min targeted run, 23 Dec 2026)**: **`12/12` passed** (`0` failures, `388–661 ms`, **`507 ms` mean**, **`0` output tokens**). M5 passed (`200` clean, `422` English/Hinglish/prompt-injection, `429` on 6th msg in 10 s); M6 passed `5/5` exact MongoDB matches even while Gemma was cooling down.
 - **Post-fix batch & cooldown resilience (live verified)**: **`0` `missing_seq`** rejections across `8/8` HTTP `200` Gemma batches (`1..k` batch IDs) and **`0` cooldown-exhaustion errors** across `17` `InferenceDeferred` deferrals (`0` exhausted; `45/73` deliveries remained at `attempts: 0`).
 - **Realtime WebSocket (non-blocking 10-client live run)**: `73/73` contiguous deliveries, `0` missing/dup/unordered/bad clients, **`144 ms` continuous WebSocket max latency** (`p50: 47 ms`, `p95: 109 ms`), server fanout `api1` max **`124 ms`** / `api2` max **`142 ms`**.
@@ -14,7 +14,7 @@ Windows x64, Node 22.16, Docker Desktop Linux engine, MongoDB 8.0 replica set, R
   - `usageMetadata` vs `usage`: `DecisionAdapter` fixed to parse Decisions API snake_case `usage` instead of `generateContent`'s camelCase `usageMetadata`.
   - `1..k` batch IDs: eliminated `missing_seq` (`5/9` pre-fix → `0/8` post-fix).
   - `InferenceDeferred` cooldown deferral: eliminated cooldown-burned Mongo retries (`346/361` exhausted pre-fix → `0/73` post-fix).
-  - `apps/api/social.ts` `!` → `i` normalization catch (pending code fix): `"idiot!"` normalized to `"idioti"`, bypassing `/\bidiot\b/` and falling through to `gemini-decision-2` (still rejected with HTTP `422`).
+  - `apps/api/social.ts` `!` → `i` normalization catch (historical observation, subsequently fixed in source): `"idiot!"` normalized to `"idioti"`, bypassing `/\bidiot\b/` and falling through to `gemini-decision-2` (still rejected with HTTP `422`).
 
 ---
 
@@ -72,4 +72,24 @@ All runs had **0** errors, bad clients, missing, duplicate, or out-of-order fram
 
 \* Client-side spike in the 15-min run was caused by synchronous `spawnSync('docker', ...)` polling in the test harness thread.
 
-Raw logs, SQLite ledgers, and screenshots remain Git-ignored under `.local/`. Public deployment, native ARM64 runtime, VAPID push, and live microphone speech recognition remain unverified.
+Raw logs, SQLite ledgers, and screenshots remain Git-ignored under `.local/`. The project owner reports deployment on Azure; the running service topology and AI configuration have not been independently verified by this repository review. Public-network load/replay, native ARM64 runtime, actual VAPID push delivery and live microphone speech recognition were not established by these historical tests.
+
+The GitHub Actions run for release revision `79abe0e3` passed `npm run check` (Node formatting, lint, types, unit/contract tests and build). It did not rerun the Python suite, integration suite or live-provider tests. See [CI run](https://github.com/cheyan07/krikbuzz-live/actions/runs/51930274839). New verification should be recorded with its exact revision, date and scope.
+
+## Repository cleanup verification — 26 December 2026
+
+Base revision: `79abe0e3`. The operator reports applying the initial 15-file cleanup patch in an isolated clean checkout, without committing or pushing. These are the reported static checks of that working copy, not a new run of the historical regression suites.
+
+| Check | Reported result |
+|---|---|
+| Initial patch application | Passed |
+| `git diff --check` | Passed |
+| Python `py_compile` on changed Python files | Passed |
+| `node --check` on changed `.mjs` files | Passed |
+| `npm run check` | Not run |
+| MongoDB/Redis integration suite | Not run |
+| Ruff and Pytest | Not run |
+| Docker stack verification | Not run |
+| Effective deployed AI configuration | Not independently verified |
+
+Dependencies were absent and Docker was stopped. The operator reported no live inference, billing changes or deployments. Formatting, lint, TypeScript, integration and mocked provider regression verification of the cleanup remain pending. The supplemental documentation patch clarifies these boundaries; it does not replace or alter any historical measurement.

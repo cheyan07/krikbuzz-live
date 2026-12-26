@@ -85,13 +85,13 @@ def api(monkeypatch, tmp_path):
         "AI_ENABLED": "1",
         "AI_LEDGER": str(tmp_path / "test.db"),
         "GEMINI_API_KEY": FAKE_KEY,
-        "GEMINI_GENERATION_MODEL": "gemma-4-26b-a4b-it",
+        "GEMINI_GENERATION_MODEL": "gemini-3.1-flash-lite",
         "GEMINI_DECISION_MODEL": "gemini-decision-2",
         "AI_MAX_REQUESTS": "50",
         "AI_MAX_TOKENS": "200000",
-        "GEMMA_RPM_LIMIT": "24",
-        "GEMMA_INPUT_TPM_LIMIT": "12000",
-        "GEMMA_RPD_LIMIT": "12000",
+        "GEMMA_RPM_LIMIT": "10",
+        "GEMMA_INPUT_TPM_LIMIT": "150000",
+        "GEMMA_RPD_LIMIT": "450",
         "DECISION_RPM_LIMIT": "160",
         "DECISION_INPUT_TPM_LIMIT": "40000",
         "DECISION_RPD_LIMIT": "8000",
@@ -437,9 +437,9 @@ def test_adapter_blocks_redirects_429_and_unapproved_endpoints(monkeypatch):
     for k, v in [
         ("GEMINI_GENERATION_MODEL", "gemini-2.5-flash"),
         ("GEMINI_DECISION_MODEL", "gemini-decision-1"),
-        ("GEMMA_RPM_LIMIT", "25"),
-        ("GEMMA_INPUT_TPM_LIMIT", "12001"),
-        ("GEMMA_RPD_LIMIT", "12001"),
+        ("GEMMA_RPM_LIMIT", "11"),
+        ("GEMMA_INPUT_TPM_LIMIT", "150001"),
+        ("GEMMA_RPD_LIMIT", "451"),
         ("DECISION_RPM_LIMIT", "161"),
         ("DECISION_INPUT_TPM_LIMIT", "40001"),
         ("DECISION_RPD_LIMIT", "8001"),
@@ -947,11 +947,11 @@ def test_persistent_quotas_and_pacific_daily_reset(monkeypatch, tmp_path):
     with pytest.raises(budget.Denied, match="rpd"):
         budget.reserve("g2", budget.GEMMA_MODEL, 100, 10, now=t_before + 5)
     # Next Pacific calendar day resets RPD cleanly, while the rolling 60s RPM window still spans midnight!
-    monkeypatch.setenv("GEMMA_RPM_LIMIT", "24")
+    monkeypatch.setenv("GEMMA_RPM_LIMIT", "10")
     budget.reserve("g2", budget.GEMMA_MODEL, 100, 10, now=t_after)
     budget.finish("g2", (100, 10, 0), now=t_after)
 
-    monkeypatch.setenv("GEMMA_RPD_LIMIT", "12000")
+    monkeypatch.setenv("GEMMA_RPD_LIMIT", "450")
     monkeypatch.setenv("GEMMA_RPM_LIMIT", "2")
     with pytest.raises(budget.Denied, match="rpm"):
         budget.reserve("g3", budget.GEMMA_MODEL, 50, 10, now=t_after + 5)
@@ -1440,7 +1440,7 @@ def test_single_operation_claim_is_atomic_and_never_falls_back(api, monkeypatch)
         ("AI_MAX_TOKENS", "10"),
         ("GEMINI_GENERATION_MODEL", "other"),
         ("GEMINI_DECISION_MODEL", "other"),
-        ("GEMMA_RPM_LIMIT", "25"),
+        ("GEMMA_RPM_LIMIT", "11"),
         ("DECISION_RPD_LIMIT", "8001"),
         ("GEMMA_THINKING_LEVEL", "HIGH"),
     ],

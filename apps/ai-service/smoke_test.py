@@ -103,7 +103,6 @@ def _gemma_request_bytes(instruction: str, payload: dict) -> int:
             }
         ],
         "generationConfig": {
-            "temperature": 0.2,
             "maxOutputTokens": main.output_limit,
             "responseMimeType": "application/json",
             "thinkingConfig": {"thinkingLevel": providers.thinking_level()},

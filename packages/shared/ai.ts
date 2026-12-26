@@ -1,7 +1,7 @@
 import { z } from 'zod';
 import { settings, log } from './config.js';
 
-// 250 ms admission + 1 s connect + 5 s read + two 350 ms ledger waits.
+// Bounded 18 s client deadline; provider reads up to 10 s single / 12 s batch.
 // No HTTP retry here. Only the Mongo worker can schedule a subsequent claim.
 export const aiTimeoutMs = 18000;
 export class InferenceBlocked extends Error {}

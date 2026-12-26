@@ -1,6 +1,6 @@
 # Krikbuzz Live — System Architecture
 
-Krikbuzz Live is a real-time, mobile-first T20 cricket match centre built around a durable MongoDB source of truth, Redis acceleration and Pub/Sub fan-out, two horizontally scaled Node.js API/WebSocket processes, an authoritative single-writer match simulator, a BullMQ background worker with asynchronous micro-batching, a React PWA frontend, and an isolated Python FastAPI AI service backed by Google Gemini API Free Tier (`gemma-4-26b-a4b-it` and `gemini-decision-2`).
+Krikbuzz Live is a real-time, mobile-first T20 cricket match centre built around a durable MongoDB source of truth, Redis acceleration and Pub/Sub fan-out, two horizontally scaled Node.js API/WebSocket processes, an authoritative single-writer match simulator, a BullMQ background worker with asynchronous micro-batching, a React PWA frontend, and an isolated Python FastAPI AI service configured for Google Gemini API Free Tier (`gemini-3.1-flash-lite` and `gemini-decision-2`). This document describes the repository's configured topology and code, not an independent inspection of the running Azure deployment.
 
 ---
 
@@ -17,7 +17,7 @@ flowchart TB
   AI["Python FastAPI AI Service (:8100)<br/>(Direct zero-retry REST adapters + SQLite quota ledger)"]
   Mongo[("MongoDB 8.0 Single-Node Replica Set rs0<br/>Source of Truth + Outbox")]
   Redis[("Redis 7.4.8<br/>Pub/Sub, Rate Limit Lua, Leaderboard ZSET, BullMQ")]
-  Gemini["Google Gemini API (Free Tier)<br/>gemma-4-26b-a4b-it + gemini-decision-2"]
+  Gemini["Google Gemini API (Free Tier)<br/>gemini-3.1-flash-lite + gemini-decision-2"]
 
   Client --> Edge
   Edge --> API1
@@ -47,7 +47,7 @@ flowchart TB
 | **Cricket Engine** | `packages/cricket-engine/` | Pure, deterministic T20 state machine (`apply`, `generate`, `situation`, `windowFor`, `overs`, `rate`) using integer `legalBallCount` instead of floats. |
 | **Authoritative Simulator** | `apps/simulator/` | Single-writer loop generating one delivery every 2.5s (`ensureDemo`, `tick`, `flush`), committing state + delivery + settlement + archive atomically in MongoDB, and publishing sequence hints to Redis. |
 | **Background Worker** | `apps/worker/` | BullMQ queue consumer (`editor.ts`) for micro-batched (up to 4 balls) AI commentary & innings summaries, transactional prediction settlement (`settle.ts`), and Web Push wicket alerts (`notify.ts`). |
-| **Python AI Service** | `apps/ai-service/` | FastAPI (`main.py`), strict Google Gemini REST adapters (`providers.py`, `httpx` with `retries=0`, `follow_redirects=False`, `trust_env=False`), and persistent SQLite quota/receipt ledger (`budget.py`, PT daily reset). `GEMINI_API_KEY` is exposed only here. |
+| **Python AI Service** | `apps/ai-service/` | FastAPI (`main.py`), strict Google Gemini REST adapters (`providers.py`, `httpx` with `retries=0`, `follow_redirects=False`, `trust_env=False`), and persistent SQLite quota/receipt ledger (`budget.py`, PT daily reset). The production Compose file passes `GEMINI_API_KEY` only to this service; the effective live environment is not independently verified. |
 | **Contracts & DB** | `packages/contracts/`, `packages/database/`, `packages/shared/` | Shared Zod contracts, Mongoose schemas/indexes, Mongo/Redis connection helpers, env validation, and Pino secret-redacting logger. |
 
 ---
@@ -147,26 +147,26 @@ A unique index on `Pick` alone cannot stop a late prediction from racing with th
 ### Principle: Never Let the LLM Invent Facts
 
 1. **AI Commentary & Asynchronous Micro-Batching (`apps/worker/editor.ts`, `apps/worker/main.ts`, `/commentary`, `/commentary/batch`)**:
-   - The simulator never calls the worker or AI service, so live ball delivery latency is unaffected.
-   - `reconcile()` polls due persisted deliveries every 1,000 ms and groups up to `AI_BATCH_SIZE=4` deliveries per Gemma 4 call (`gemma-4-26b-a4b-it`). Full batches of 4 flush immediately; partial batches (1–3 balls) flush once the oldest due delivery has waited `>= AI_BATCH_TIMEOUT_MS` (default `8500` ms).
-   - **Expected commentary latency**: During steady 2.5 s/ball play, ball 1 of a batch waits ~7.5 s (until ball 4 arrives) + ~1–2 s poll/inference (~8.5–10 s total), while ball 4 waits ~1–2 s. During quiet periods, a partial batch flushes in ~8.5–9.5 s + inference. Live scoreboard/ball frames remain sub-second.
-   - **Quota impact**: 24 balls/min = 6 batches/min (**25% of conservative 24 RPM**); 34,560 balls/day = 8,640 batches/day + ~288 summaries ≈ **8,928 RPD** (below the **12,000 RPD** internal cap and **14,400 RPD** provider quota). Without batching, 34,560 RPD would exceed the daily free-tier limit by 2.4×.
-   - Each delivery carries its own immutable SHA-256 `operation` receipt key. Valid items commit per `seq`; invalid/ungrounded items reject independently without discarding valid siblings; timeouts/5xx/crashes leave all in-flight operations fenced as `unresolved`. Both FastAPI and the worker enforce `GRAMMAR` before Node substitutes committed facts.
+   - The simulator does not synchronously call the worker or AI service. External inference is outside the live delivery critical path; shared host CPU, storage and other resource contention can still affect measured latency.
+   - `reconcile()` polls due persisted deliveries every 1,000 ms and groups up to `AI_BATCH_SIZE=4` deliveries per Flash-Lite call (`gemini-3.1-flash-lite`). Full batches of 4 become eligible on reconciliation; partial batches (1–3 balls) become eligible once the oldest due delivery has waited `>= AI_BATCH_TIMEOUT_MS` (default `8500` ms). Actual completion also depends on worker scheduling and provider latency.
+   - **Expected commentary latency**: During steady 2.5 s/ball play, the first ball of a full batch waits about 7.5 s for subsequent balls, plus polling and provider latency. Partial batches wait up to the configured batching timeout plus polling and inference. The live scoreboard does not await commentary; current Flash-Lite latency is not established by historical Gemma measurements.
+   - **Quota impact**: At 24 balls/min with full four-ball batches, generation needs about 6 requests/min (60% of the internal 10 RPM limit). Assuming the entire configured 450-request allowance for one Pacific calendar day is available and every request is a successful full batch, this is an idealized upper bound of 1,800 deliveries or 75 minutes of coverage. Summaries, partial batches, failures, other project usage, token/lifetime caps and current provider limits may reduce coverage. This is not a guarantee of free usage or live capacity. External inference is disabled by default, not independently confirmed disabled in the running deployment.
+   - Each delivery carries its own immutable SHA-256 `operation` receipt key. Valid items commit per `seq`; invalid/ungrounded items reject independently without discarding valid siblings; ambiguous timeouts, provider failures and crashes leave in-flight operations fenced as `unresolved`; recognized definitive rejections can release receipts for bounded recovery. Both FastAPI and the worker enforce `GRAMMAR` before Node substitutes committed facts.
 2. **Innings Summaries (`apps/worker/editor.ts` + `/summary`)**:
-   - `highlights(innings)` computes up to 5 verified factual statements from the archived innings snapshot; `/summary` uses `gemma-4-26b-a4b-it` to curate **exactly 3 distinct lines** verbatim from `facts`.
+   - `highlights(innings)` computes up to 5 verified factual statements from the archived innings snapshot; `/summary` uses `gemini-3.1-flash-lite` to curate **exactly 3 distinct lines** verbatim from `facts`.
 3. **Ask the Match (`apps/api/questions.ts` + `/intent`)**:
    - Deterministic regex classifier (`classify`) rejects off-topic, future-prediction, external-match, or prompt-injection queries immediately with `"I can't answer that from the available match data."`.
-   - Supported queries cross-check intent with `/intent` powered by **`gemini-decision-2`** (`choice` across the 19 exact intents + `noul` scope check + optional `noul` player-name verification, zero output tokens, fail-closed confidence gating). Player candidate names are extracted verbatim from the question only (never generated). Answers are computed **100% server-side** from `Game` state (`answer()`), handling ties, zero balls, and ambiguous player names.
+   - Supported queries cross-check intent with `/intent` powered by **`gemini-decision-2`** (`choice` across the 19 exact intents + `noul` scope check + optional `noul` player-name verification, zero output tokens, fail-closed confidence gating). Player candidate names are extracted verbatim from the question only (never generated). Answers are computed **100% server-side** from `Game` state (`answer()`), handling ties, zero balls, and ambiguous player names. If the inference call fails, the narrow deterministic classifier can answer supported queries; if the provider responds but disagrees with the locally classified intent or parameter, the API refuses.
 4. **Chat Moderation (`apps/api/social.ts` + `apps/api/limit.ts` + `/moderate`)**:
    - Redis Lua sliding-window limiter (`namespace:limit:chat:<userId>`, 5 messages / 10,000ms using `redis.call('TIME')`) returns HTTP `429` on the 6th request across both API instances.
    - Normalization (`NFKC` + leetspeak/obfuscation collapse) + deterministic abuse regex (English, Hindi, Hinglish) rejects obvious abuse with HTTP `422` without spending provider quota.
    - Passing messages are evaluated by **`gemini-decision-2`** via two parallel `noul` questions (`is_unsafe`, `is_injection`) in a single prefill pass (zero output tokens). Probabilities `>= 0.35` return `safe: false` (HTTP `422`); confidence `< 0.70`, malformed outputs, quota blocks, or provider outages fail **closed** with HTTP `503`.
 5. **Persistent Quotas & Limitations (`apps/ai-service/budget.py`)**:
-   - All provider attempts (including failed, rejected, and timed-out requests) are persisted in SQLite (`usage.sqlite3`) and counted against rolling 60 s RPM, rolling 60 s Input TPM, and `America/Los_Angeles` calendar-day RPD:
-     - `gemma-4-26b-a4b-it`: provider 30 RPM / 16,000 Input TPM / 14,400 RPD; conservative internal limits **24 RPM / 12,000 Input TPM / 12,000 RPD**.
-     - `gemini-decision-2`: provider 200 RPM / 50,000 Input TPM / 10,000 RPD; conservative internal limits **160 RPM / 40,000 Input TPM / 8,000 RPD**.
-   - Single-host SQLite ledger assumes **one AI service replica and one Uvicorn worker**. Multi-replica deployments would require a distributed quota store. Escalating per-model cooldowns (60/120/300 s, honoring `Retry-After` clamped 60–900 s) and a 300 s global cooldown on 401/403 prevent retry storms.
-   - **Limitations & live observations**: Free-tier quotas are project-wide; commentary lags live deliveries by ~3–9 s during normal play (longer during outages); UTF-8 byte-based input reservations are conservative (~5× actual English Gemma tokens). In isolated local live testing, `gemini-decision-2` passed `12/12` (`507 ms` mean, `0` output tokens), while `gemma-4-26b-a4b-it` experienced `27.3%–59.1%` HTTP `503 UNAVAILABLE` spikes; transient cooldowns return `X-AI-Deferred: 1` / `Retry-After` (`InferenceDeferred`) so the worker preserves retry attempts, and batch wire IDs map to `1..k` positions (`0` `missing_seq` errors).
+   - The service reserves admitted inference attempts in its SQLite ledger (`usage.sqlite3`) before calling the provider, including attempts that later fail or time out. It enforces rolling 60 s RPM, rolling 60 s Input TPM, and `America/Los_Angeles` calendar-day RPD. This ledger does not measure requests made separately against the same Google Cloud project:
+     - `gemini-3.1-flash-lite`: configured provider reference 15 RPM / 250,000 Input TPM / 500 RPD; conservative internal limits **10 RPM / 150,000 Input TPM / 450 RPD**. Provider quotas are project-specific and may change.
+     - `gemini-decision-2`: configured provider reference 200 RPM / 50,000 Input TPM / 10,000 RPD; conservative internal limits **160 RPM / 40,000 Input TPM / 8,000 RPD**.
+   - Single-host SQLite ledger assumes **one AI service replica and one Uvicorn worker**. Multi-replica deployments would require a distributed quota store. Per-model cooldowns escalate from 15 s to 30/60/120 s. The provider adapter accepts only a trimmed digit-only `Retry-After` header (integer seconds, clamped to 60–900 s); missing, HTTP-date and fractional values are ignored (`None`). A valid provider delay can extend the model cooldown to 900 s. Authentication failures use a 300 s global cooldown. The local cooldown-deferral header and worker wait are separately bounded to 5–300 s, without bypassing the persistent provider cooldown.
+   - **Limitations & historical observations**: Free-tier quotas are project-wide. The 22–23 December local tests used the previous Gemma model and Decision 2; see [test report](docs/TEST_REPORT.md) for measured latency, grounding and failures. Those results do not establish current Flash-Lite acceptance or throughput. Transient cooldowns return `X-AI-Deferred: 1` / `Retry-After` so the worker preserves claims, and batch wire IDs map to `1..k` positions. A blocked inference operation can instead exhaust its editorial row (`pending: false`, `exhausted: true`); enabling inference later does not automatically regenerate that row. Single-delivery recovery is limited to an existing validated receipt, not fresh inference.
 
 ---
 
@@ -191,7 +191,7 @@ The Redis namespace encodes environment, database name and logical Redis DB. It 
 - **Delivery cadence**: 1 ball every **2.5 seconds** (`0.4 balls/sec`, `24 balls/min`, `1,440 balls/hr`, `34,560 balls/day`).
 - **50 concurrent clients, local** — See [test report](docs/TEST_REPORT.md) for delivery and replay measurements.
 - The current release targets 50 concurrent clients. Higher historical stress observations do not certify this revision.
-- **MongoDB storage growth through 31 Jan 2027 (41 days)**: `~34,560 balls/day * 41 days ≈ 1.42M balls`. At ~450 B/doc + indexes (~250 B), total `balls` collection is **~1.0 GB** — comfortably fits within free/OCI volume allowances.
+- **Illustrative MongoDB storage growth**: At 34,560 deliveries/day for 41 days, about 1.42 million delivery documents would accumulate. At an assumed 700 bytes per document including indexes, the `balls` collection alone would use about 1 GB. This is not a measured disk or cloud-cost forecast; archives, logs, journals, indexes and backups also need capacity.
 
 ### What Breaks First at 100,000 Concurrent Fans (Theoretical Scaling)
 
@@ -206,7 +206,7 @@ The Redis namespace encodes environment, database name and logical Redis DB. It 
 
 | Tier | Architecture Evolution |
 |---|---|
-| **1,000 fans** | Current competition setup (2 API processes, single VM, Redis Pub/Sub, MongoDB rs0) with raised `ulimit -n` and Nginx `worker_connections`. |
+| **1,000 fans** | Candidate extension of the current two-API single-VM topology, subject to measured resource limits and load testing; not a certified capacity. |
 | **10,000 fans** | Dedicated stateless WS edge tier (4–8 instances behind L4/L7 LB with multiple backend IPs), pre-serialized ball payload buffer (serialize JSON once per ball, not per socket), short-TTL CDN/edge caching for `/snapshot` and `/leaderboard`. |
 | **100,000 fans** | Multi-node WS fan-out fleet partitioned by match/shard, Redis Cluster or NATS/Kafka fan-out bus, MongoDB read replicas serving replay queries, edge-cached `/balls` range chunks (immutable sequence blocks e.g. `1..1000` cached at CDN to eliminate replay storms), jittered client reconnect backoff, sharded chat rooms (`roomId` partitions). |
-| **1,000,000 fans** | Geo-distributed Anycast/CDN + regional WS edge clusters consuming an authoritative global event stream, tiered regional fan-out relays (root -> regional -> edge -> fan), precomputed static JSON snapshots pushed to object storage/CDN every ball, partitioned/sampled chat rooms, and strict write-rate throttling + single AI generation shared globally (already implemented). |
+| **1,000,000 fans** | Geo-distributed Anycast/CDN + regional WS edge clusters consuming an authoritative global event stream, tiered regional fan-out relays (root -> regional -> edge -> fan), precomputed static JSON snapshots pushed to object storage/CDN every ball, partitioned/sampled chat rooms, and strict write-rate throttling and globally shared AI generation. Current per-delivery generation is shared within the single deployment only. |

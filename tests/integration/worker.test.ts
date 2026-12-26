@@ -209,7 +209,7 @@ test('lost response reuses its operation, exhaustion can only recover a verified
   const mock = vi.fn();
   vi.stubGlobal('fetch', mock);
   expect(editorLeaseMs).toBeGreaterThan(aiTimeoutMs);
-  expect(aiTimeoutMs).toBe(9000);
+  expect(aiTimeoutMs).toBe(18000);
   const timeout = vi.spyOn(AbortSignal, 'timeout');
   try {
     for (let n = 0; n < 3; n++) {

@@ -287,7 +287,7 @@ def _post_once(
 
 
 def _extract_usage(data: dict) -> Usage:
-    """Parse generateContent (Gemma 4) camelCase usageMetadata object."""
+    """Parse generateContent camelCase usageMetadata object."""
     meta = data.get("usageMetadata")
     if not isinstance(meta, dict):
         raise ProviderError(
@@ -394,7 +394,7 @@ class DecisionProvider(Protocol):
 
 
 class GemmaAdapter:
-    """Official Google Gemini API REST adapter for gemma-4-26b-a4b-it."""
+    """Google Gemini API REST adapter for the approved generation model."""
 
     model = budget.GEMMA_MODEL
     endpoint = budget.GEMMA_ENDPOINT
@@ -444,7 +444,7 @@ class GemmaAdapter:
         parts = content.get("parts") if isinstance(content, dict) else None
         if not isinstance(parts, list):
             return "", usage
-        # Exclude Gemma 4 internal thought blocks; require exactly one final text block.
+        # Exclude internal thought blocks; require exactly one final text block.
         text_parts = [
             p
             for p in parts

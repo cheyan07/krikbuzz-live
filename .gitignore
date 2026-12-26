@@ -24,6 +24,4 @@ __pycache__/
 *.dump
 *.age
 backups/
-.env
-.env.*
 *.bak

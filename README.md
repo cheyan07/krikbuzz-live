@@ -21,8 +21,8 @@ Built for the India AI Open — Full Stack Developer track.
 | Innings Highlights | AI-assisted selection of three factual highlights |
 | Match Simulator | Continuous cricket simulation with rule-aware scoring |
 | Progressive Web App | Installable application with offline scorecard access |
-| Push Notifications | Wicket notifications through Web Push |
-| Voice Input | Speech recognition for Ask the Match |
+| Push Notifications | Web Push wicket notification integration; actual delivery requires device verification |
+| Voice Input | Browser speech recognition for Ask the Match; microphone verification remains open |
 | Responsive UI | Mobile-first design, keyboard navigation and loading/error states |
 
 ## Technology Stack
@@ -155,11 +155,14 @@ Commentary uses controlled phrasing and authoritative match facts. Ask the Match
 - No automatic paid-model fallback.
 - Fail-closed moderation and bounded recovery attempts.
 
-**Deployment note:** Live external inference is currently disabled to
-preserve Gemini Free Tier quotas. Core scoring and real-time delivery
-remain operational. AI-dependent functionality may be unavailable,
-while supported deterministic match queries and saved AI outputs
-remain accessible.
+**Deployment note:** External AI inference is disabled by default to
+conserve Gemini Free Tier quotas. The effective configuration and
+provider availability of the deployed instance have not been
+independently verified. Scoring and real-time delivery do not wait for
+external inference. If inference is unavailable, new commentary and
+summaries may be unavailable, saved AI output can still be displayed,
+new chat submissions fail closed when moderation is unavailable, and
+narrow supported match queries can use the deterministic fallback.
 
 ## API Overview
 
@@ -184,13 +187,13 @@ krikbuzz-live/
 ├── apps/
 │   ├── web/            # React frontend and PWA
 │   ├── api/            # REST API and WebSocket hub
-│   ├── sim/            # Cricket match simulator
+│   ├── simulator/      # Cricket match simulator
 │   ├── worker/         # Commentary, settlements and notifications
 │   └── ai-service/     # FastAPI inference and safeguards
 ├── packages/
 │   ├── contracts/      # Shared API schemas
-│   ├── engine/         # Cricket scoring engine
-│   ├── db/             # Database models
+│   ├── cricket-engine/ # Cricket scoring engine
+│   ├── database/       # Database models
 │   └── shared/         # Shared utilities
 ├── infrastructure/     # Nginx, Docker and operational scripts
 ├── tests/              # Unit, integration, E2E and load tests
@@ -215,10 +218,13 @@ Historical local verification demonstrated:
 | Encrypted backup and isolated restore | Passed |
 | Responsive layouts | 320–1440 px |
 | Automated accessibility scan | 0 violations on tested view |
-| Node.js CI checks | Passed |
+| Node.js CI checks | Passed on release revision `79abe0e3` |
 
-These measurements were obtained in controlled local environments,
-not from an unrestricted production load test.
+These measurements were obtained in controlled local environments on earlier revisions,
+not from an unrestricted production load test. The GitHub CI workflow runs Node.js
+checks. The repository cleanup received static checks only; full regression
+verification remains pending. See the dated [test report](docs/TEST_REPORT.md) for
+the scope of Python, integration and live-provider verification.
 
 ## Local Development
 
@@ -275,8 +281,11 @@ uv run pytest -q
 
 ## Deployment & Limitations
 
-The application is containerized and deployed on Microsoft Azure,
-with Nginx providing HTTPS termination and load balancing.
+The project owner reports deployment on Microsoft Azure (see the live
+application link above). The repository's production Compose topology
+uses a single host with Nginx for HTTPS termination and load balancing;
+the actual running container configuration has not been independently
+verified.
 
 - Current infrastructure uses a single VM with multiple API instances.
 - External AI availability depends on provider quotas.

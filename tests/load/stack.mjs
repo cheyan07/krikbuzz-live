@@ -20,6 +20,19 @@ const env = {
   AI_MAX_REQUESTS: '0',
   AI_MAX_TOKENS: '0',
 };
+// Validate repository defaults, not inherited developer/production model overrides.
+for (const key of [
+  'GEMINI_GENERATION_MODEL',
+  'GEMINI_DECISION_MODEL',
+  'GEMMA_RPM_LIMIT',
+  'GEMMA_INPUT_TPM_LIMIT',
+  'GEMMA_RPD_LIMIT',
+  'DECISION_RPM_LIMIT',
+  'DECISION_INPUT_TPM_LIMIT',
+  'DECISION_RPD_LIMIT',
+]) {
+  delete env[key];
+}
 const compose = (...args) =>
   execFileSync(
     'docker',
@@ -92,11 +105,11 @@ try {
       [],
     );
     if (name === 'ai') {
-      assert.equal(s.environment.GEMINI_GENERATION_MODEL, 'gemma-4-26b-a4b-it');
+      assert.equal(s.environment.GEMINI_GENERATION_MODEL, 'gemini-3.1-flash-lite');
       assert.equal(s.environment.GEMINI_DECISION_MODEL, 'gemini-decision-2');
-      assert.equal(s.environment.GEMMA_RPM_LIMIT, '24');
-      assert.equal(s.environment.GEMMA_INPUT_TPM_LIMIT, '12000');
-      assert.equal(s.environment.GEMMA_RPD_LIMIT, '12000');
+      assert.equal(s.environment.GEMMA_RPM_LIMIT, '10');
+      assert.equal(s.environment.GEMMA_INPUT_TPM_LIMIT, '150000');
+      assert.equal(s.environment.GEMMA_RPD_LIMIT, '450');
       assert.equal(s.environment.DECISION_RPM_LIMIT, '160');
       assert.equal(s.environment.DECISION_INPUT_TPM_LIMIT, '40000');
       assert.equal(s.environment.DECISION_RPD_LIMIT, '8000');

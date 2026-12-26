@@ -1,9 +1,11 @@
 name: krikbuzz-production
+
 x-common: &common
   restart: unless-stopped
   logging:
     driver: json-file
     options: { max-size: '10m', max-file: '3' }
+
 x-node: &node
   <<: *common
   build: { context: ., dockerfile: infrastructure/docker/Node.Dockerfile, target: server }
@@ -19,6 +21,7 @@ x-node: &node
   depends_on:
     mongo: { condition: service_healthy }
     redis: { condition: service_healthy }
+
 x-api: &api
   <<: *node
   networks: [edge, storage, inference]
@@ -37,6 +40,7 @@ x-api: &api
     interval: 20s
     timeout: 5s
     retries: 5
+
 services:
   mongo:
     <<: *common
@@ -56,6 +60,7 @@ services:
       interval: 10s
       timeout: 8s
       retries: 12
+
   redis:
     <<: *common
     networks: [storage]
@@ -65,12 +70,16 @@ services:
     healthcheck:
       test: [CMD, redis-cli, ping]
       interval: 10s
+
   api1: *api
+
   api2: *api
+
   simulator:
     networks: [storage]
     <<: *node
     command: [node, dist/apps/simulator/main.js]
+
   worker:
     networks: [storage, inference, outbound]
     environment:
@@ -84,35 +93,51 @@ services:
       VAPID_PRIVATE: ${VAPID_PRIVATE:-}
     <<: *node
     command: [node, dist/apps/worker/main.js]
+
   ai:
     networks: [inference, ai_outbound]
     volumes: [ai-ledger:/data]
     <<: *common
     build: { context: ., dockerfile: infrastructure/docker/AI.Dockerfile }
+
     environment:
-      # GEMINI_API_KEY is exposed exclusively to this private Python service.
+      # API key is restricted to the private Python AI service.
       GEMINI_API_KEY: ${GEMINI_API_KEY:-}
-      GEMINI_GENERATION_MODEL: ${GEMINI_GENERATION_MODEL:-gemma-4-26b-a4b-it}
+
+      # Approved model configuration.
+      GEMINI_GENERATION_MODEL: ${GEMINI_GENERATION_MODEL:-gemini-3.1-flash-lite}
       GEMINI_DECISION_MODEL: ${GEMINI_DECISION_MODEL:-gemini-decision-2}
-      AI_CONCURRENCY: ${AI_CONCURRENCY:-4}
-      AI_INTERACTIVE_CONCURRENCY: ${AI_INTERACTIVE_CONCURRENCY:-}
-      AI_BACKGROUND_CONCURRENCY: ${AI_BACKGROUND_CONCURRENCY:-}
+
+      # Disabled by default. Explicit authorization required for inference.
       AI_ENABLED: ${AI_ENABLED:-0}
       AI_MAX_REQUESTS: ${AI_MAX_REQUESTS:-0}
       AI_MAX_TOKENS: ${AI_MAX_TOKENS:-0}
       AI_MAX_OUTPUT: ${AI_MAX_OUTPUT:-512}
-      GEMMA_RPM_LIMIT: ${GEMMA_RPM_LIMIT:-24}
-      GEMMA_INPUT_TPM_LIMIT: ${GEMMA_INPUT_TPM_LIMIT:-12000}
-      GEMMA_RPD_LIMIT: ${GEMMA_RPD_LIMIT:-12000}
+
+      # Bounded inference concurrency.
+      AI_CONCURRENCY: ${AI_CONCURRENCY:-4}
+      AI_INTERACTIVE_CONCURRENCY: ${AI_INTERACTIVE_CONCURRENCY:-}
+      AI_BACKGROUND_CONCURRENCY: ${AI_BACKGROUND_CONCURRENCY:-}
+
+      # Flash-Lite conservative limits.
+      # GEMMA_* names are retained for compatibility with budget.py.
+      GEMMA_RPM_LIMIT: ${GEMMA_RPM_LIMIT:-10}
+      GEMMA_INPUT_TPM_LIMIT: ${GEMMA_INPUT_TPM_LIMIT:-150000}
+      GEMMA_RPD_LIMIT: ${GEMMA_RPD_LIMIT:-450}
       GEMMA_THINKING_LEVEL: ${GEMMA_THINKING_LEVEL:-MINIMAL}
+
+      # Gemini Decision 2 conservative limits.
       DECISION_RPM_LIMIT: ${DECISION_RPM_LIMIT:-160}
       DECISION_INPUT_TPM_LIMIT: ${DECISION_INPUT_TPM_LIMIT:-40000}
       DECISION_RPD_LIMIT: ${DECISION_RPD_LIMIT:-8000}
+
+      # Fail-closed moderation and intent classification.
       DECISION_MODERATION_UNSAFE_THRESHOLD: ${DECISION_MODERATION_UNSAFE_THRESHOLD:-0.35}
       DECISION_MODERATION_MIN_CONFIDENCE: ${DECISION_MODERATION_MIN_CONFIDENCE:-0.70}
       DECISION_INTENT_MIN_CONFIDENCE: ${DECISION_INTENT_MIN_CONFIDENCE:-0.60}
       DECISION_SCOPE_THRESHOLD: ${DECISION_SCOPE_THRESHOLD:-0.55}
       DECISION_SCOPE_MIN_CONFIDENCE: ${DECISION_SCOPE_MIN_CONFIDENCE:-0.60}
+
     healthcheck:
       test:
         [
@@ -122,6 +147,7 @@ services:
           "import urllib.request as r; r.urlopen('http://127.0.0.1:8100/health',timeout=3)",
         ]
       interval: 20s
+
   edge:
     networks: [edge]
     <<: *common
@@ -131,12 +157,14 @@ services:
     depends_on:
       api1: { condition: service_healthy }
       api2: { condition: service_healthy }
+
 networks:
   storage: { internal: true }
   inference: { internal: true }
   edge: {}
   outbound: {}
   ai_outbound: {}
+
 volumes:
   ai-ledger:
   mongo-data:
